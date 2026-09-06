@@ -1,0 +1,860 @@
+:root {
+  /* --- CubeQuest design tokens --- */
+  --cq-bg: #0a0e16;              /* near-black, cool blue-black */
+  --cq-bg-elevated: #11182a;
+  --cq-accent: #6c5cff;          /* electric indigo — primary game accent */
+  --cq-accent-soft: rgba(108, 92, 255, 0.35);
+  --cq-text: #e8ecf7;
+  --cq-text-dim: #7c88a8;
+  --cq-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --cq-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Display face — used sparingly for large headings (level numbers, the
+   * CubeQuest wordmark) so they read as distinct from the HUD's data/mono
+   * voice rather than just a bigger weight of the same body font. */
+  --cq-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --cq-success: #4ade80;         /* level-complete accent, distinct from the primary indigo */
+  --cq-locked: #4a5170;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--cq-bg);
+  color: var(--cq-text);
+  font-family: var(--cq-sans);
+  overflow: hidden; /* the 3D canvas + HUD manage their own scroll regions */
+}
+
+#cq-app-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* The React Three Fiber <Canvas> mounts here, full-bleed behind the HUD */
+#cq-canvas-layer {
+  position: absolute;
+  inset: 0;
+}
+
+/* Pure-React HUD overlay — sits above the canvas, never touches Three.js.
+ * Three fixed regions (top / center / bottom) rather than a single
+ * space-between row, so new top-group elements (like LevelHUD) don't
+ * disturb the vertical centering of whatever sits in the middle. */
+#cq-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none; /* let clicks pass through to the canvas by default */
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  font-family: var(--cq-mono);
+}
+
+.cq-hud-top-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cq-hud-center-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0; /* allow LevelSelect's own scroll/overflow handling to work inside a flex child */
+}
+
+.cq-hud-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.cq-hud-title {
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cq-text-dim);
+}
+
+.cq-hud-title strong {
+  color: var(--cq-accent);
+  display: block;
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  margin-top: 2px;
+}
+
+.cq-hud-badge {
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--cq-accent);
+  background: rgba(108, 92, 255, 0.08);
+}
+
+.cq-hud-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--cq-text-dim);
+  letter-spacing: 0.05em;
+}
+
+/* Phase 3: face selection + rotation controls */
+.cq-face-panel {
+  pointer-events: auto; /* re-enable interaction inside the otherwise click-through HUD layer */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: rgba(17, 24, 42, 0.72);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 8px;
+  padding: 14px 22px;
+  backdrop-filter: blur(6px);
+}
+
+.cq-face-panel-label {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--cq-text-dim);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.cq-face-panel-label strong {
+  color: var(--cq-accent);
+  font-size: 15px;
+}
+
+.cq-face-panel-animating {
+  color: var(--cq-accent);
+  font-style: italic;
+}
+
+.cq-face-panel-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.cq-face-panel-buttons button {
+  font-family: var(--cq-mono);
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  color: var(--cq-text);
+  background: rgba(108, 92, 255, 0.12);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 6px;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.cq-face-panel-buttons button:hover {
+  background: rgba(108, 92, 255, 0.28);
+}
+
+.cq-face-panel-buttons button:active {
+  transform: scale(0.96);
+}
+
+/* Phase 5: wraps Hint/Face/Solution panels together — carries the
+ * centering/bottom-anchoring that .cq-face-panel used to own directly,
+ * now that it's one of several stacked panels rather than the sole child
+ * of .cq-hud-center-group. */
+.cq-play-controls {
+  align-self: center;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ============================================================
+   Phase 5: Hint panel
+   ============================================================ */
+.cq-hint-panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: rgba(17, 24, 42, 0.72);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 8px;
+  padding: 12px 20px;
+  backdrop-filter: blur(6px);
+}
+
+.cq-hint-panel-header {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cq-text-dim);
+}
+
+.cq-hint-panel-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--cq-text);
+}
+
+.cq-hint-panel-content strong {
+  color: var(--cq-accent);
+}
+
+.cq-hint-panel-notation {
+  font-family: var(--cq-display);
+  font-weight: 700;
+  font-size: 20px;
+  color: var(--cq-accent);
+}
+
+.cq-hint-panel-direction {
+  color: var(--cq-text-dim);
+}
+
+.cq-hint-panel-button {
+  font-family: var(--cq-mono);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--cq-text);
+  background: rgba(108, 92, 255, 0.14);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 6px;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.cq-hint-panel-button:hover:not(:disabled) {
+  background: rgba(108, 92, 255, 0.3);
+}
+
+.cq-hint-panel-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cq-solver-error {
+  font-size: 11px;
+  color: #ff8080;
+  max-width: 280px;
+  text-align: center;
+  line-height: 1.4;
+}
+
+/* ============================================================
+   Phase 5: Solution panel
+   ============================================================ */
+.cq-solution-panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  background: rgba(17, 24, 42, 0.78);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 10px;
+  padding: 16px 22px;
+  backdrop-filter: blur(6px);
+  max-width: min(90vw, 640px);
+}
+
+.cq-solution-panel-collapsed {
+  padding: 10px 14px;
+}
+
+.cq-solution-show-button {
+  font-family: var(--cq-mono);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: var(--cq-text);
+  background: rgba(108, 92, 255, 0.14);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 6px;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.cq-solution-show-button:hover:not(:disabled) {
+  background: rgba(108, 92, 255, 0.3);
+}
+
+.cq-solution-show-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cq-solution-panel-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cq-text-dim);
+}
+
+.cq-solution-close {
+  background: transparent;
+  border: none;
+  color: var(--cq-text-dim);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 6px;
+}
+
+.cq-solution-close:hover {
+  color: var(--cq-text);
+}
+
+.cq-solution-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  font-family: var(--cq-mono);
+  font-size: 13px;
+}
+
+.cq-solution-move {
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--cq-locked);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cq-solution-move[data-state='done'] {
+  color: var(--cq-text-dim);
+  text-decoration: line-through;
+}
+
+.cq-solution-move[data-state='current'] {
+  color: var(--cq-bg);
+  background: var(--cq-accent);
+  font-weight: 600;
+}
+
+.cq-solution-move[data-state='upcoming'] {
+  color: var(--cq-text);
+}
+
+.cq-solution-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.cq-solution-controls button {
+  font-family: var(--cq-mono);
+  font-size: 13px;
+  color: var(--cq-text);
+  background: rgba(108, 92, 255, 0.12);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 6px;
+  padding: 7px 14px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.cq-solution-controls button:hover:not(:disabled) {
+  background: rgba(108, 92, 255, 0.28);
+}
+
+.cq-solution-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cq-solution-controls button[data-primary='true'] {
+  background: var(--cq-accent);
+  border-color: var(--cq-accent);
+  color: var(--cq-bg);
+  font-weight: 600;
+}
+
+.cq-solution-controls button[data-primary='true']:hover:not(:disabled) {
+  background: #7d6dff;
+}
+
+/* ============================================================
+   Phase 4: Level Select
+   ============================================================
+   Functional, not the final polished menu (that's Phase 7's job) — but
+   uses the same design tokens throughout so it doesn't feel bolted on.
+   Numbered markers here are legitimate (per design guidance): the levels
+   ARE a real ordered sequence — difficulty genuinely increases 1 -> 2 -> 3
+   and unlocking is sequential, so the numbers encode real information.
+*/
+.cq-level-select {
+  pointer-events: auto;
+  align-self: center;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  max-width: 900px;
+  padding: 0 20px;
+}
+
+.cq-level-select-heading {
+  text-align: center;
+}
+
+.cq-level-select-eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--cq-text-dim);
+}
+
+.cq-level-select-title {
+  font-family: var(--cq-display);
+  font-weight: 600;
+  font-size: 34px;
+  letter-spacing: 0.02em;
+  color: var(--cq-text);
+  margin: 6px 0 0;
+}
+
+.cq-level-grid {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.cq-level-card {
+  position: relative;
+  width: 220px;
+  background: rgba(17, 24, 42, 0.78);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 12px;
+  padding: 20px 20px 22px;
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.cq-level-card[data-locked='true'] {
+  border-color: rgba(255, 255, 255, 0.08);
+  opacity: 0.6;
+}
+
+.cq-level-card[data-locked='false']:hover {
+  border-color: var(--cq-accent);
+  transform: translateY(-2px);
+}
+
+.cq-level-card-number {
+  font-family: var(--cq-display);
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--cq-accent-soft);
+  line-height: 1;
+}
+
+.cq-level-card[data-locked='true'] .cq-level-card-number {
+  color: rgba(255, 255, 255, 0.12);
+}
+
+.cq-level-card-name {
+  font-family: var(--cq-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--cq-text);
+}
+
+.cq-level-card-difficulty {
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cq-accent);
+}
+
+.cq-level-card[data-locked='true'] .cq-level-card-difficulty {
+  color: var(--cq-locked);
+}
+
+.cq-level-card-description {
+  font-family: var(--cq-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cq-text-dim);
+  flex-grow: 1;
+}
+
+.cq-level-card-status {
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--cq-locked);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cq-level-card-status[data-completed='true'] {
+  color: var(--cq-success);
+}
+
+.cq-level-card-button {
+  margin-top: 4px;
+  font-family: var(--cq-mono);
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  color: var(--cq-text);
+  background: rgba(108, 92, 255, 0.14);
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 6px;
+  padding: 9px 14px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.cq-level-card-button:hover {
+  background: rgba(108, 92, 255, 0.3);
+}
+
+/* ============================================================
+   Phase 4: In-level HUD (level name + "Solve the Cube!" + back button)
+   ============================================================ */
+.cq-level-hud {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cq-level-hud-back {
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--cq-text-dim);
+  background: transparent;
+  border: 1px solid var(--cq-accent-soft);
+  border-radius: 5px;
+  padding: 6px 11px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.cq-level-hud-back:hover {
+  color: var(--cq-accent);
+  border-color: var(--cq-accent);
+}
+
+.cq-level-hud-label {
+  font-family: var(--cq-mono);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cq-text-dim);
+}
+
+.cq-level-hud-label strong {
+  color: var(--cq-accent);
+}
+
+.cq-level-hud-prompt {
+  font-family: var(--cq-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cq-text);
+  letter-spacing: 0.02em;
+}
+
+/* ============================================================
+   Phase 4: Level-complete banner
+   ============================================================ */
+.cq-level-complete-banner {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cq-level-complete-card {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  background: rgba(10, 16, 28, 0.92);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  border-radius: 14px;
+  padding: 32px 40px;
+  backdrop-filter: blur(10px);
+}
+
+.cq-level-complete-eyebrow {
+  font-family: var(--cq-mono);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--cq-success);
+}
+
+.cq-level-complete-title {
+  font-family: var(--cq-display);
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--cq-text);
+  margin: 0;
+}
+
+.cq-level-complete-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.cq-level-complete-buttons button {
+  font-family: var(--cq-mono);
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  color: var(--cq-text);
+  border-radius: 6px;
+  padding: 10px 18px;
+  cursor: pointer;
+  border: 1px solid var(--cq-accent-soft);
+  background: rgba(108, 92, 255, 0.14);
+  transition: background 0.15s ease;
+}
+
+.cq-level-complete-buttons button:hover {
+  background: rgba(108, 92, 255, 0.3);
+}
+
+.cq-level-complete-buttons button[data-primary='true'] {
+  background: var(--cq-accent);
+  border-color: var(--cq-accent);
+}
+
+.cq-level-complete-buttons button[data-primary='true']:hover {
+  background: #7d6dff;
+}
+
+/* ─── Phase 6: footer gesture toggle ───────────────────────────────────────── */
+.cq-gesture-toggle {
+  pointer-events: auto;
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 4px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--cq-accent-soft);
+  background: rgba(108, 92, 255, 0.10);
+  color: var(--cq-text-dim);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.cq-gesture-toggle:hover {
+  background: rgba(108, 92, 255, 0.22);
+  color: var(--cq-text);
+}
+
+.cq-gesture-toggle--active {
+  background: rgba(0, 230, 160, 0.14);
+  border-color: rgba(0, 230, 160, 0.45);
+  color: #00e6a0;
+}
+
+.cq-gesture-toggle--active:hover {
+  background: rgba(0, 230, 160, 0.25);
+}
+
+/* ─── Phase 6: webcam preview panel ────────────────────────────────────────── */
+
+.cq-webcam-panel {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 200;
+  width: 280px;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.88);
+  border: 1px solid rgba(0, 230, 160, 0.3);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 230, 160, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: cq-webcam-slide-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes cq-webcam-slide-in {
+  from { opacity: 0; transform: translateX(24px) scale(0.97); }
+  to   { opacity: 1; transform: translateX(0)    scale(1);    }
+}
+
+.cq-webcam-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid rgba(0, 230, 160, 0.12);
+}
+
+.cq-webcam-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  color: var(--cq-text);
+  text-transform: uppercase;
+}
+
+.cq-webcam-indicator {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.cq-webcam-indicator--live {
+  background: #00e6a0;
+  box-shadow: 0 0 5px #00e6a0;
+  animation: cq-pulse 1.8s ease-in-out infinite;
+}
+
+.cq-webcam-indicator--wait {
+  background: var(--cq-text-dim);
+  animation: cq-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes cq-pulse {
+  0%, 100% { opacity: 1;    box-shadow: 0 0 5px #00e6a0; }
+  50%       { opacity: 0.5; box-shadow: 0 0 2px #00e6a0; }
+}
+
+@keyframes cq-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.35; }
+}
+
+.cq-webcam-close {
+  background: none;
+  border: none;
+  color: var(--cq-text-dim);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  line-height: 1;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.cq-webcam-close:hover {
+  color: var(--cq-text);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cq-webcam-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  overflow: hidden;
+}
+
+.cq-webcam-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.cq-webcam-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cq-webcam-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(10, 14, 22, 0.82);
+  font-family: var(--cq-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--cq-text-dim);
+  text-align: center;
+  padding: 12px;
+}
+
+.cq-webcam-overlay--error {
+  color: #ff6b6b;
+}
+
+.cq-webcam-error-icon {
+  font-size: 20px;
+}
+
+.cq-webcam-hint {
+  font-size: 10px;
+  color: rgba(124, 136, 168, 0.55);
+  margin-top: 2px;
+}
+
+.cq-webcam-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid rgba(0, 230, 160, 0.2);
+  border-top-color: #00e6a0;
+  border-radius: 50%;
+  animation: cq-spin 0.75s linear infinite;
+}
+
+@keyframes cq-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cq-webcam-footer {
+  padding: 5px 10px 7px;
+  font-family: var(--cq-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--cq-text-dim);
+  text-align: center;
+  border-top: 1px solid rgba(0, 230, 160, 0.10);
+}
