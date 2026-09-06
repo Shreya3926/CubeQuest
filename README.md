@@ -1,102 +1,254 @@
-# CubeQuest — Phase 5: Solver, Hints & Solution Playback (fixed)
+# 🎮 CubeQuest — Gamified Interactive 3D Rubik's Cube
 
-Phase 4 delivered levels with lock/unlock progression. Phase 5 adds the
-solver: a 3-stage hint system and full animated solution playback
-(Play/Pause/Next/Previous/Restart), backed by `cubejs` (a JS port of
-Kociemba's two-phase algorithm) running in a Web Worker.
+CubeQuest is an interactive, browser-based 3D Rubik's Cube game built as a Computer Graphics project.
 
-## Bug found and fixed after your first test
+The project combines real-time 3D graphics, hierarchical transformations, animation, mouse and keyboard interaction, webcam-based hand gestures, a cube solver, hints, solution playback, multiple difficulty levels, scoring, and game-style UI.
 
-You hit exactly the failure mode the self-verification safety net exists
-for: "Solver returned a solution that does not solve the cube." The net
-did its job — it refused to hand you a broken solution — but the
-underlying cause needed fixing.
+The main goal is to demonstrate Computer Graphics concepts through an interactive application rather than a simple static 3D model.
 
-**Root cause:** `cubejs`'s `move()` method accepts "a string, array of
-moves, or a single move," and I initially passed our move history
-directly as an array of notation strings (`["R", "U'", "F2"]`). Digging
-into cubejs's actual README (via web search/fetch, since I still can't
-run `npm install` myself in the sandbox I build this in), the **array
-form specifically means an array of numeric move codes (0-17)** — e.g.
-`Cube.inverse([1, 8, 12])` — never an array of notation strings. Every
-single example in cubejs's own docs applies moves via one
-space-separated **string**: `cube.move("U F R2 B' D2 L'")`. Passing our
-string array was silently misinterpreted rather than throwing, which is
-why it surfaced as "wrong solution" rather than a crash.
+---
 
-**Fix:** `solver/SolverWorker.ts` now joins `moveHistory` into a single
-string (`payload.moveHistory.join(' ')`) before calling `cube.move()` —
-the exact, unambiguous format shown in every cubejs example. I also
-tightened `types/cubejs.d.ts` to document this distinction directly on
-the type signature, so the mistake can't quietly recur.
+## ✨ Features
 
-This is a one-line fix, but I want to be honest about how it was found:
-I still cannot install or run `cubejs` in this sandbox, so I could not
-re-verify this fix by actually executing it. I confirmed it against
-cubejs's real published documentation (fetched live) rather than my own
-paraphrased summary, and `tsc --strict` type-checks cleanly against the
-tightened type declaration — but **the checklist below still needs a
-real run from you**, same as before.
+### 🧊 Interactive 3D Rubik's Cube
 
-## What to check
+- Fully rendered 3×3×3 Rubik's Cube
+- 26 visible cubies
+- Individual cube pieces with permanent sticker identities
+- Glossy colored stickers
+- Precise gaps between cubies
+- Perspective camera
+- Lighting and shadows
+- Smooth 3D face rotations
 
-Same checklist as before — this is a targeted fix, not a redesign:
+### 🎮 Cube Controls
 
-**Solver plumbing:**
-- [ ] `npm install` still succeeds
-- [ ] Load Level 1, press "Hint" — no "Solver error" this time; a face lights up
-- [ ] Press "Show Solution" — the move list appears and the cube animates through it to solved, no error
+Cube faces can be selected and rotated using:
 
-**Hints:**
-- [ ] Hint stage 1 → 2 → 3 progressively reveals face → direction → notation
-- [ ] Making a move clears the hint; requesting again reflects the new state
+- Mouse interaction
+- Keyboard controls
+- Webcam hand gestures
 
-**Solution playback:**
-- [ ] Auto-plays smoothly on "Show Solution"; Pause/Play, Previous/Next, Restart all work
-- [ ] Ends with the cube solved and the normal Level Complete banner
+All input methods use the same cube-move execution pipeline, keeping the logical cube state and 3D representation synchronized.
 
-**General:**
-- [ ] No console errors throughout
+### 🖐️ Webcam Gesture Control
 
-If you still see a solver error after this fix, please share the exact
-error text again — that would mean there's a second, different issue
-(e.g. a genuine notation mismatch, or the CJS/ESM interop guess in
-`SolverWorker.ts` guessing wrong), and I'd want to dig into cubejs's
-actual source further rather than its README.
+CubeQuest supports webcam-based hand gestures using MediaPipe.
 
-## Folder structure so far
+The player:
 
-```
-src/
-  animation/      (unchanged this phase)
-  app/            App.tsx (+ Hint/Solution panels), global.css (+ hint/solution/error styles)
-  cube/           (unchanged this phase)
-  game/           GameManager.tsx (+ moveHistory, hints, solution playback), LevelManager.ts
-  graphics/       (unchanged this phase)
-  hooks/          useCube.ts (+ solver/hint/solution fields)
-  input/          (unchanged this phase)
-  levels/         (unchanged this phase)
-  solver/         Solver.ts (NEW), SolverWorker.ts (NEW), HintSystem.ts (NEW), SolutionPlayer.ts (NEW)
-  types/          cubejs.d.ts (NEW — hand-written ambient types for the untyped cubejs package)
-  ui/             + HintPanel.tsx (NEW), SolutionPanel.tsx (NEW)
-  utils/          (unchanged this phase)
-  main.tsx
-```
+1. Selects a cube face.
+2. Enables gesture mode.
+3. Shows their hand to the webcam.
+4. Swipes in a direction.
+5. The selected face rotates according to the gesture.
 
-The other folders (`webcam/`, `audio/`) are still empty, waiting for their
-respective phases.
+Supported gestures:
 
-## Final phase roadmap (8 phases total)
+| Gesture | Action |
+|---|---|
+| Swipe Left | Clockwise |
+| Swipe Right | Counter-clockwise |
+| Swipe Up | Counter-clockwise |
+| Swipe Down | Clockwise |
 
-| # | Phase | Purpose | Status |
-|---|---|---|---|
-| 1 | Foundation | Project setup, 3D cube rendering, materials, lighting, camera | ✅ Done |
-| 2 | Interaction | Raycasting, face selection/highlight, keyboard/mouse move input | ✅ Done |
-| 3 | Animation & Core State | Hierarchical pivot-group rotation, easing, queue/lock, cubie-identity/orientation architecture | ✅ Done (bug-fixed and confirmed) |
-| 4 | Levels & Challenges | 3 predefined manual scrambles, level select/lock/unlock, solved-state detection | ✅ Done |
-| 5 | Solver, Hints & Solution Playback | Solver integration, 3-stage hints, animated solution playback | 🔄 This update — pending your in-browser confirmation, including a real `npm install` |
-| 6 | Webcam Gesture Control | MediaPipe hand tracking, swipe gestures → face moves | ⬜ Next |
-| 7 | Game Systems, UI & Audio | HUD, timer, scoring, stars, results screen, main menu, music/SFX | ⬜ |
-| 8 | Polish & Presentation | Visual/animation polish, performance, final testing, presentation prep | ⬜ |
+Gesture detection uses:
 
-Phase 6 doesn't start until you've confirmed the checklist above — especially the solver plumbing, since it's the one piece here I couldn't verify myself.
+- MediaPipe Hand Landmarker
+- 21 hand landmarks
+- Palm centroid tracking
+- Dominant-axis swipe detection
+- Confidence thresholding
+- Gesture cooldown
+- Animation locking
+
+The MediaPipe model and WASM files are hosted locally so the gesture feature can work without depending on internet access during a demonstration.
+
+### 🧩 Levels
+
+CubeQuest contains three progressively difficult challenge levels.
+
+| Level | Difficulty | Challenge |
+|---|---|---|
+| Level 1 | Easy | Basic cube manipulation |
+| Level 2 | Intermediate | More complex scramble |
+| Level 3 | Expert | Longer multi-face scramble |
+
+The challenges use predefined scrambles rather than randomly generated player-facing scrambles.
+
+Levels are progressively unlocked as the player completes previous challenges.
+
+### 💡 Hint System
+
+The game provides three levels of hints:
+
+**Stage 1**
+- Highlights the face that should be rotated.
+
+**Stage 2**
+- Shows the required rotation direction.
+
+**Stage 3**
+- Provides the exact cube notation.
+
+Hints are integrated into the gameplay rather than directly changing the cube state.
+
+### 🤖 Cube Solver
+
+CubeQuest includes a two-phase Rubik's Cube solver based on `cubejs`.
+
+The solver:
+
+- Runs inside a Web Worker
+- Prevents expensive solving work from blocking the UI
+- Generates a solution for the current cube state
+- Verifies the solution through the application's own cube-move system
+- Supports animated solution playback
+
+### ▶️ Solution Playback
+
+The generated solution can be played directly inside the 3D scene.
+
+Controls include:
+
+- Play
+- Pause
+- Step
+- Restart
+- Close
+
+Every solution move passes through the same animation and cube-state pipeline used during normal gameplay.
+
+### ⭐ Gamification
+
+Phase 7 introduces game-oriented scoring systems including:
+
+- Timer
+- Move counter
+- Par moves
+- Par time
+- Star rating
+- Best-star persistence
+- Level completion results
+- Level-selection star display
+
+The scoring system considers player performance relative to the expected number of moves and completion time.
+
+### 🔊 Audio
+
+Audio support is being integrated using Howler.js.
+
+Planned audio includes:
+
+- Background game music
+- Button sounds
+- Cube move sounds
+- Hint feedback
+- Level completion sounds
+- Volume controls
+- Mute support
+
+---
+
+## 🖥️ Technology Stack
+
+### Frontend
+
+- React
+- TypeScript
+- Vite
+
+### Computer Graphics
+
+- Three.js
+- React Three Fiber
+- @react-three/drei
+
+### Computer Vision
+
+- MediaPipe Tasks Vision
+- Hand Landmarker
+
+### Cube Solving
+
+- cubejs
+- Kociemba two-phase solving approach
+
+### Audio
+
+- Howler.js
+
+---
+
+## 🎨 Computer Graphics Concepts Used
+
+CubeQuest focuses heavily on Computer Graphics concepts.
+
+### 3D Modeling
+
+The Rubik's Cube is constructed from individual 3D cubies rather than a single static mesh.
+
+The cube consists of:
+
+- 8 corner cubies
+- 12 edge cubies
+- 6 center cubies
+- 1 invisible logical core
+
+This creates the 27-position structure of a 3×3×3 cube.
+
+### Hierarchical Transformations
+
+When a face is rotated:
+
+1. The nine affected cubies are identified.
+2. They are temporarily attached to a common pivot group.
+3. The pivot is rotated by 90° or 180°.
+4. The cubies are detached.
+5. Their world transforms are preserved.
+6. Their logical positions and orientations are updated.
+7. Values are snapped to the exact cube grid to prevent numerical drift.
+
+This demonstrates hierarchical transformations in a practical 3D application.
+
+### Transformations
+
+The project uses:
+
+- Translation
+- Rotation
+- Quaternion orientation
+- Local and world coordinate systems
+- Parent-child transformations
+
+### Camera
+
+A perspective camera is used to provide a 3D view of the cube.
+
+Camera controls allow the player to inspect the cube from different angles.
+
+### Lighting and Materials
+
+The scene uses 3D lighting, shadows, glossy materials, and separate sticker geometry to give the cube a physical appearance.
+
+### Raycasting
+
+Mouse raycasting is used to determine which cube face/sticker the player selects.
+
+### Animation
+
+Face rotations are animated rather than instantly changing the cube.
+
+An animation queue ensures moves are executed sequentially and prevents conflicting transformations.
+
+### Interaction
+
+The application combines multiple input systems:
+
+- Mouse
+- Keyboard
+- Webcam hand gestures
+
+The different input methods ultimately use the same cube-move execution system.
+
+---
